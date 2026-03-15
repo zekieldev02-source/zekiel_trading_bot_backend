@@ -1,0 +1,17 @@
+from fastapi import APIRouter
+
+from app.api.controllers import (
+    health_controller,
+    paper_position_controller,
+    paper_trading_controller,
+    user_config_controller,
+    user_controller,
+)
+
+api_router = APIRouter()
+
+api_router.include_router(health_controller.router)
+api_router.include_router(user_controller.router)
+api_router.include_router(user_config_controller.router)
+api_router.include_router(paper_position_controller.router)
+api_router.include_router(paper_trading_controller.router)
