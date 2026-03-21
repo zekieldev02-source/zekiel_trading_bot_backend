@@ -467,11 +467,11 @@ def _build_alert_keyboard(signal_id: str, token_address: str) -> dict:
     return {
         "inline_keyboard": [
             [
-                {"text": "🟢 Copy Trade", "callback_data": f"ct:{signal_id}"},
+                {"text": "🟢 Copier le trade", "callback_data": f"ct:{signal_id}"},
                 {"text": "🔗 DexScreener", "url": f"{_DEX_BASE}/{token_address}"},
             ],
             [
-                {"text": "📊 View positions", "callback_data": "vp"},
+                {"text": "📊 Voir les positions", "callback_data": "vp"},
             ],
         ]
     }
@@ -497,13 +497,13 @@ def _build_alert_text(request: InternalBuySignalRequest) -> str:
 
     return (
         "🚀 *SMART WALLET BUY*\n\n"
-        f"Wallet: `{wallet}`\n"
-        f"Token: *{token}*\n"
-        f"Address: `{request.token_address}`\n"
-        f"Price: `{price}`\n"
-        f"Market Cap: {mc}\n"
-        f"Source: Wallet tracking\n"
-        f"Time: {time_str} UTC"
+        f"Wallet : `{wallet}`\n"
+        f"Token : *{token}*\n"
+        f"Adresse : `{request.token_address}`\n"
+        f"Prix : `{price}`\n"
+        f"Market Cap : {mc}\n"
+        f"Source : Suivi de wallet\n"
+        f"Heure : {time_str} UTC"
     )
 
 
@@ -514,15 +514,15 @@ def _notify_opened(
 ) -> None:
     token = position.token_symbol or position.token_address[:8]
     lines = [
-        "🟢 *Paper position opened*",
-        f"Token: *{token}*",
-        f"Address: `{position.token_address}`",
-        f"Entry price: `{_fmt(Decimal(str(position.entry_price)))} SOL`",
-        f"Amount: `{_fmt(Decimal(str(position.amount)))} SOL`",
+        "🟢 *Position paper ouverte*",
+        f"Token : *{token}*",
+        f"Adresse : `{position.token_address}`",
+        f"Prix d'entrée : `{_fmt(Decimal(str(position.entry_price)))} SOL`",
+        f"Montant : `{_fmt(Decimal(str(position.amount)))} SOL`",
     ]
     if take_profit_price and position.take_profit_multiplier:
         lines.append(
-            f"Take Profit: `{_fmt(take_profit_price)} SOL`"
+            f"Take Profit : `{_fmt(take_profit_price)} SOL`"
             f" (×{_fmt(Decimal(str(position.take_profit_multiplier)))})"
         )
     dispatch_sync(
@@ -537,17 +537,17 @@ def _notify_opened(
 def _notify_closed(telegram_id: int, position: PaperPositionModel) -> None:
     token = position.token_symbol or position.token_address[:8]
     lines = [
-        "🔴 *Paper position closed*",
-        f"Token: *{token}*",
-        f"Address: `{position.token_address}`",
+        "🔴 *Position paper fermée*",
+        f"Token : *{token}*",
+        f"Adresse : `{position.token_address}`",
     ]
     if position.pnl_percent is not None and position.pnl_absolute is not None:
         sign = "+" if position.pnl_percent >= 0 else ""
         pct = _fmt(Decimal(str(position.pnl_percent)))
         abs_val = _fmt(Decimal(str(position.pnl_absolute)))
-        lines.append(f"PnL: `{sign}{pct}%` (`{sign}{abs_val} SOL`)")
-    reason = (position.close_reason or "unknown").replace("_", " ")
-    lines.append(f"Reason: {reason}")
+        lines.append(f"PnL : `{sign}{pct}%` (`{sign}{abs_val} SOL`)")
+    reason = _fmt_close_reason_fr(position.close_reason)
+    lines.append(f"Raison : {reason}")
     dispatch_sync(
         NotificationPayload(
             telegram_id=telegram_id,
@@ -555,3 +555,14 @@ def _notify_closed(telegram_id: int, position: PaperPositionModel) -> None:
             reply_markup=_build_position_keyboard(position.token_address),
         )
     )
+
+
+def _fmt_close_reason_fr(reason: str | None) -> str:
+    mapping = {
+        "tp_hit": "TP atteint",
+        "exit_mc_hit": "MC de sortie atteinte",
+        "manual_close": "fermeture manuelle",
+        "bot_stop": "bot arrêté",
+        "cancelled": "annulé",
+    }
+    return mapping.get(reason or "", (reason or "fermé").replace("_", " "))
