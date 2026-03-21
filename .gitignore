@@ -46,5 +46,9 @@ logs/
 
 # Coverage
 .coverage
+coverage.xml
 htmlcov/
 .pytest_cache/
+
+# Test
+.env.test

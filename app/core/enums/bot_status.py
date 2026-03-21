@@ -2,7 +2,7 @@ from enum import Enum
 
 
 class BotStatus(str, Enum):
-    """État opérationnel du bot de trading pour un utilisateur."""
+    """Operational state of the trading bot for a user."""
 
     IDLE = "idle"
     ACTIVE = "active"

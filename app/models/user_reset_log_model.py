@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 
 class UserResetLogModel(Base):
     """
-    Trace chaque opération de reset effectuée sur un utilisateur.
-    Pas de updated_at : un log ne se modifie jamais.
+    Records each reset operation performed on a user.
+    No updated_at: a log entry is never modified.
     """
 
     __tablename__ = "user_reset_logs"
@@ -40,7 +40,6 @@ class UserResetLogModel(Base):
         nullable=False,
     )
 
-    # Relation
     user: Mapped["UserModel"] = relationship(
         "UserModel",
         back_populates="reset_logs",

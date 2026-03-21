@@ -29,14 +29,14 @@ class _CloseCandidate:
 
 async def run() -> None:
     logger.info(
-        "Paper trading worker démarré (intervalle : %ss).",
+        "Paper trading worker started (interval: %ss).",
         settings.WORKER_INTERVAL_SECONDS,
     )
     while True:
         try:
             await _tick()
         except Exception:
-            logger.exception("Erreur inattendue dans le worker — cycle ignoré.")
+            logger.exception("Unexpected error in worker — cycle skipped.")
         await asyncio.sleep(settings.WORKER_INTERVAL_SECONDS)
 
 
@@ -54,7 +54,7 @@ async def _tick() -> None:
 
         if not market_data_map:
             logger.debug(
-                "Aucune donnée de marché disponible (%d tokens) — cycle ignoré.",
+                "No market data available (%d tokens) — cycle skipped.",
                 len(unique_tokens),
             )
             return
@@ -65,7 +65,7 @@ async def _tick() -> None:
             market_data = market_data_map.get(position.token_address)
             if market_data is None:
                 logger.debug(
-                    "Prix indisponible pour %s (%s) — position ignorée.",
+                    "Price unavailable for %s (%s) — position skipped.",
                     position.token_symbol or position.token_address,
                     position.id,
                 )
@@ -74,7 +74,7 @@ async def _tick() -> None:
             config = configs.get(position.user_id)
             if config is None:
                 logger.warning(
-                    "Config introuvable pour user_id=%s (position %s) — ignorée.",
+                    "Config not found for user_id=%s (position %s) — skipped.",
                     position.user_id,
                     position.id,
                 )
@@ -103,14 +103,14 @@ async def _tick() -> None:
             responses = PaperTradingService.close_multiple_positions(db, items)
         except Exception:
             logger.exception(
-                "Erreur lors de la fermeture batch (%d positions) — tick ignoré.",
+                "Error during batch close (%d positions) — tick skipped.",
                 len(candidates),
             )
             return
 
         for response in responses:
             logger.info(
-                "Position %s (%s) fermée automatiquement — %s | PnL : %s SOL (%s%%)",
+                "Position %s (%s) auto-closed — %s | PnL: %s SOL (%s%%)",
                 response.position_id,
                 response.token_symbol or response.token_address,
                 response.close_reason.value,
@@ -156,10 +156,8 @@ def _on_position_closed(response: ClosePositionResponse) -> None:
 
 
 if __name__ == "__main__":
-    import logging as _logging
-
-    _logging.basicConfig(
-        level=_logging.INFO,
+    logging.basicConfig(
+        level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     asyncio.run(run())

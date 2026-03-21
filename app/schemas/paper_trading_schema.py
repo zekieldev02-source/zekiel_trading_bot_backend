@@ -35,10 +35,10 @@ class ClosePositionRequest(BaseModel):
 
 
 class OpenPositionForWorker(BaseModel):
-    """Position OPEN enrichie pour les workers externes.
+    """OPEN position enriched for external workers.
 
-    exit_market_cap_target provient de user_trading_configs.exit_market_cap,
-    pas du champ position.exit_market_cap réservé à la valeur réelle à la clôture.
+    exit_market_cap_target comes from user_trading_configs.exit_market_cap,
+    not from position.exit_market_cap which holds the actual value at close.
     """
 
     id: uuid.UUID

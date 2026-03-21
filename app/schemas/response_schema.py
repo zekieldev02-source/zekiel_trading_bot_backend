@@ -6,10 +6,7 @@ T = TypeVar("T")
 
 
 class ApiResponse(BaseModel, Generic[T]):
-    """
-    Enveloppe générique pour toutes les réponses API.
-    Permet une structure cohérente : { success, data, message }
-    """
+    """Generic wrapper for all API responses: { success, data, message }."""
 
     success: bool
     data: T | None = None

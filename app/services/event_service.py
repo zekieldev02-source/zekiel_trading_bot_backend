@@ -7,7 +7,6 @@ from app.repositories.user_event_repository import UserEventRepository
 
 
 class EventService:
-    """Gère l'enregistrement des événements métier utilisateur."""
 
     @staticmethod
     def log(
@@ -16,7 +15,6 @@ class EventService:
         event_type: str,
         payload: dict | None = None,
     ) -> UserEventModel:
-        """Crée et persiste un événement utilisateur."""
         event = UserEventModel(
             user_id=user_id,
             event_type=event_type,

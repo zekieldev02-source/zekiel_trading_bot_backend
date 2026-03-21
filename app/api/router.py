@@ -7,6 +7,7 @@ from app.api.controllers import (
     user_config_controller,
     user_controller,
 )
+from app.api.controllers.internal import signal_controller, worker_controller
 
 api_router = APIRouter()
 
@@ -15,3 +16,5 @@ api_router.include_router(user_controller.router)
 api_router.include_router(user_config_controller.router)
 api_router.include_router(paper_position_controller.router)
 api_router.include_router(paper_trading_controller.router)
+api_router.include_router(worker_controller.router)
+api_router.include_router(signal_controller.router)

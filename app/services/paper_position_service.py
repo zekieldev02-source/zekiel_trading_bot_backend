@@ -24,7 +24,7 @@ class PaperPositionService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
 
         open_models = PaperPositionRepository.get_open_sorted(db, user.id)
@@ -60,7 +60,7 @@ class PaperPositionService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
         positions = PaperPositionRepository.get_all_by_user_id(db, user.id)
         return [PaperPositionMapper.to_response(p) for p in positions]
@@ -75,7 +75,7 @@ class PaperPositionService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
 
         position = PaperPositionMapper.to_model(request, user.id)
@@ -95,20 +95,20 @@ class PaperPositionService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
 
         position = PaperPositionRepository.get_by_id(db, position_id)
         if not position or position.user_id != user.id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Position paper id={position_id} introuvable.",
+                detail=f"Paper position id={position_id} not found.",
             )
 
         if position.status.value != "open":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"La position est déjà {position.status.value}, impossible de la fermer.",
+                detail=f"Position is already {position.status.value}, cannot close it.",
             )
 
         position = PaperPositionMapper.apply_close(position, request)
@@ -133,7 +133,7 @@ class PaperPositionService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
         PaperPositionRepository.delete_all_by_user_id(db, user.id)
         db.commit()

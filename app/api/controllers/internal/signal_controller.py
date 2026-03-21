@@ -1,0 +1,23 @@
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.core.security import require_internal_auth
+from app.schemas.internal_schema import InternalBuySignalRequest
+from app.schemas.response_schema import ApiResponse
+from app.services.paper_trading_service import PaperTradingService
+
+router = APIRouter(
+    prefix="/internal",
+    tags=["Internal — Workers"],
+    dependencies=[Depends(require_internal_auth)],
+)
+
+
+@router.post("/signals/buy", status_code=status.HTTP_202_ACCEPTED)
+def process_buy_signal(
+    request: InternalBuySignalRequest,
+    db: Session = Depends(get_db),
+) -> ApiResponse[None]:
+    PaperTradingService.process_buy_signal(db, request)
+    return ApiResponse.ok(data=None, message="Signal received — alert sent to user.")

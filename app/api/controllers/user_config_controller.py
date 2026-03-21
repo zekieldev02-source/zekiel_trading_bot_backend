@@ -18,20 +18,24 @@ def get_config(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[UserTradingConfigResponse]:
-    """Récupère la configuration de trading d'un utilisateur."""
     config = UserTradingConfigService.get_config(db, telegram_id)
     return ApiResponse.ok(data=config)
 
 
 @router.put("/{telegram_id}/config")
-def update_config(
+async def update_config(
     telegram_id: int,
     request: UserTradingConfigUpdateRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[UserTradingConfigResponse]:
-    """Met à jour la configuration de trading d'un utilisateur."""
-    config = UserTradingConfigService.update_config(db, telegram_id, request)
-    return ApiResponse.ok(data=config, message="Configuration mise à jour avec succès.")
+    """Updates a user's trading configuration.
+
+    Validates the Solana wallet via RPC if `wallet_address` is provided.
+    Returns HTTP 400 if the wallet is syntactically invalid, does not exist,
+    or has no transaction history on-chain.
+    """
+    config, warning = await UserTradingConfigService.update_config(db, telegram_id, request)
+    return ApiResponse.ok(data=config, message=warning)
 
 
 @router.post("/{telegram_id}/reset", status_code=status.HTTP_200_OK)
@@ -39,10 +43,9 @@ def reset_user(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[None]:
-    """
-    Remet la configuration utilisateur à ses valeurs par défaut,
-    supprime toutes les positions paper et enregistre l'opération.
-    L'utilisateur lui-même est conservé.
+    """Resets the user's configuration to defaults, deletes all paper positions, and logs the operation.
+
+    The user account itself is preserved.
     """
     ResetService.reset_user(db, telegram_id)
-    return ApiResponse.ok(data=None, message="Utilisateur réinitialisé avec succès.")
+    return ApiResponse.ok(data=None, message="User reset successfully.")

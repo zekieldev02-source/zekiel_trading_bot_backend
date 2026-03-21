@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 
 class UserEventModel(Base):
     """
-    Journal d'événements métier liés à un utilisateur (ex: reset, changement de mode).
-    Pas de updated_at : un événement est immuable.
+    Business event log tied to a user (e.g. reset, mode change).
+    No updated_at: events are immutable.
     """
 
     __tablename__ = "user_events"
@@ -40,7 +40,6 @@ class UserEventModel(Base):
         nullable=False,
     )
 
-    # Relation
     user: Mapped["UserModel"] = relationship(
         "UserModel",
         back_populates="events",

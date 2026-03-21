@@ -9,26 +9,23 @@ from app.schemas.user_schema import UserCreateRequest, UserResponse
 
 
 class UserService:
-    """Logique métier liée aux utilisateurs."""
 
     @staticmethod
     def create_user(db: Session, request: UserCreateRequest) -> UserResponse:
-        """
-        Crée un utilisateur s'il n'existe pas encore.
-        Crée automatiquement sa configuration par défaut dans la même transaction.
-        Lève une 409 si le telegram_id est déjà enregistré.
+        """Creates a user if they don't exist yet, along with their default trading config.
+
+        Raises 409 if the telegram_id is already registered.
         """
         existing = UserRepository.get_by_telegram_id(db, request.telegram_id)
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Un utilisateur avec telegram_id={request.telegram_id} existe déjà.",
+                detail=f"A user with telegram_id={request.telegram_id} already exists.",
             )
 
         user = UserMapper.to_model(request)
         UserRepository.create(db, user)
 
-        # Création automatique de la config par défaut
         config = UserTradingConfigMapper.to_default_model(user.id)
         UserTradingConfigRepository.create(db, config)
 
@@ -38,30 +35,25 @@ class UserService:
 
     @staticmethod
     def get_user_by_telegram_id(db: Session, telegram_id: int) -> UserResponse:
-        """
-        Récupère un utilisateur par son telegram_id.
-        Lève une 404 s'il n'existe pas.
-        """
         user = UserRepository.get_by_telegram_id(db, telegram_id)
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
         return UserMapper.to_response(user)
 
     @staticmethod
     def delete_user(db: Session, telegram_id: int) -> None:
-        """
-        Supprime un utilisateur et toutes ses données liées.
-        La cascade est gérée par les relations SQLAlchemy.
-        Lève une 404 s'il n'existe pas.
+        """Deletes a user and all related data (cascade handled by SQLAlchemy relationships).
+
+        Raises 404 if the user does not exist.
         """
         user = UserRepository.get_by_telegram_id(db, telegram_id)
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
         UserRepository.delete(db, user)
         db.commit()

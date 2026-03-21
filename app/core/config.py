@@ -17,5 +17,12 @@ class Settings(BaseSettings):
 
     WORKER_INTERVAL_SECONDS: int = 10
 
+    INTERNAL_API_KEY: str = "changeme-internal-key"
+
+    TELEGRAM_BOT_TOKEN: str | None = None
+
+    SOLANA_RPC_URL: str = "https://api.mainnet-beta.solana.com"
+    SOLANA_RPC_TIMEOUT_SECONDS: float = 5.0
+
 
 settings = Settings()

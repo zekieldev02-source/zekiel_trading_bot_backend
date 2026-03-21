@@ -7,5 +7,5 @@ router = APIRouter()
 
 @router.get("/health", tags=["Health"])
 def health_check() -> ApiResponse[dict]:
-    """Vérifie que le serveur est opérationnel."""
+    """Checks that the server is operational."""
     return ApiResponse.ok(data={"status": "ok"})

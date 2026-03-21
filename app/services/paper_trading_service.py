@@ -1,6 +1,9 @@
+import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +16,7 @@ from app.models.paper_position_model import PaperPositionModel
 from app.repositories.paper_position_repository import PaperPositionRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.user_trading_config_repository import UserTradingConfigRepository
+from app.schemas.internal_schema import InternalBuySignalRequest
 from app.schemas.paper_trading_schema import (
     ClosePositionRequest,
     ClosePositionResponse,
@@ -22,6 +26,20 @@ from app.schemas.paper_trading_schema import (
     SimulateBuyResponse,
 )
 from app.services.event_service import EventService
+from app.services.notification_service import NotificationPayload, dispatch_sync
+
+_DEX_BASE = "https://dexscreener.com/solana"
+_SIGNAL_TTL = 600.0  # 10 minutes
+
+
+@dataclass
+class _PendingSignal:
+    request: InternalBuySignalRequest
+    telegram_id: int
+    created_at: float
+
+
+_pending_signals: dict[str, _PendingSignal] = {}
 
 
 class PaperTradingService:
@@ -36,38 +54,38 @@ class PaperTradingService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur telegram_id={telegram_id} introuvable.",
+                detail=f"User telegram_id={telegram_id} not found.",
             )
 
         config = UserTradingConfigRepository.get_by_user_id(db, user.id)
         if not config:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Configuration de trading introuvable pour cet utilisateur.",
+                detail="Trading configuration not found for this user.",
             )
 
         if not config.bot_active:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Le bot n'est pas actif. Activez-le avec /startbot avant de trader.",
+                detail="Bot is not active. Enable it with /startbot before trading.",
             )
 
         if config.mode != TradingMode.PAPER:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="L'utilisateur n'est pas en mode paper trading.",
+                detail="User is not in paper trading mode.",
             )
 
         if not config.wallet_address:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Aucun wallet suivi configuré. Utilisez /setwallet.",
+                detail="No tracked wallet configured. Use /setwallet.",
             )
 
         if not config.trade_amount:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Aucun montant de trade configuré. Utilisez /setamount.",
+                detail="No trade amount configured. Use /setamount.",
             )
 
         existing = PaperPositionRepository.get_open_by_user_and_token(
@@ -77,8 +95,8 @@ class PaperTradingService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"Une position ouverte existe déjà pour le token {request.token_address}. "
-                    "Fermez-la avant d'en ouvrir une nouvelle."
+                    f"An open position already exists for token {request.token_address}. "
+                    "Close it before opening a new one."
                 ),
             )
 
@@ -90,8 +108,8 @@ class PaperTradingService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"Signal refusé : market cap du token ({request.market_cap}) "
-                    f"dépasse le seuil d'entrée configuré ({config.entry_market_cap})."
+                    f"Signal rejected: token market cap ({request.market_cap}) "
+                    f"exceeds the configured entry threshold ({config.entry_market_cap})."
                 ),
             )
 
@@ -142,12 +160,13 @@ class PaperTradingService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    f"Une position ouverte existe déjà pour le token {request.token_address}. "
-                    "Fermez-la avant d'en ouvrir une nouvelle."
+                    f"An open position already exists for token {request.token_address}. "
+                    "Close it before opening a new one."
                 ),
             )
 
         db.refresh(position)
+        _notify_opened(telegram_id, position, take_profit_price)
         return PaperPositionMapper.to_simulate_buy_response(position, take_profit_price)
 
     @staticmethod
@@ -156,21 +175,21 @@ class PaperTradingService:
         position_id: uuid.UUID,
         request: ClosePositionRequest,
     ) -> PaperPositionModel:
-        """Applique la fermeture et calcule le PnL sans committer.
+        """Applies the close and computes PnL without committing.
 
-        Utilisé par close_position et close_multiple_positions.
+        Used by close_position and close_multiple_positions.
         """
         position = PaperPositionRepository.get_by_id(db, position_id)
         if not position:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Position paper id={position_id} introuvable.",
+                detail=f"Paper position id={position_id} not found.",
             )
 
         if position.status != PositionStatus.OPEN:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"La position est déjà {position.status.value}, impossible de la fermer.",
+                detail=f"Position is already {position.status.value}, cannot close it.",
             )
 
         pnl_absolute: Decimal | None = None
@@ -225,6 +244,9 @@ class PaperTradingService:
         position = PaperTradingService._apply_close(db, position_id, request)
         db.commit()
         db.refresh(position)
+        user = UserRepository.get_by_id(db, position.user_id)
+        if user:
+            _notify_closed(user.telegram_id, position)
         return PaperPositionMapper.to_close_position_response(position)
 
     @staticmethod
@@ -232,9 +254,9 @@ class PaperTradingService:
         db: Session,
         items: list[tuple[uuid.UUID, ClosePositionRequest]],
     ) -> list[ClosePositionResponse]:
-        """Ferme plusieurs positions dans une seule transaction.
+        """Closes multiple positions in a single transaction.
 
-        Les positions introuvables (404) ou déjà fermées (409) sont ignorées silencieusement.
+        Positions that are not found (404) or already closed (409) are silently skipped.
         """
         closed: list[PaperPositionModel] = []
 
@@ -251,17 +273,22 @@ class PaperTradingService:
             return []
 
         db.commit()
+        user_ids = list({m.user_id for m in closed})
+        users = {u.id: u for uid in user_ids if (u := UserRepository.get_by_id(db, uid))}
         for model in closed:
             db.refresh(model)
+            user = users.get(model.user_id)
+            if user:
+                _notify_closed(user.telegram_id, model)
 
         return [PaperPositionMapper.to_close_position_response(m) for m in closed]
 
     @staticmethod
     def get_open_positions_for_worker(db: Session) -> OpenPositionsResponse:
-        """Retourne toutes les positions OPEN avec leurs paramètres d'évaluation.
+        """Returns all OPEN positions with their evaluation parameters.
 
-        exit_market_cap_target provient de user_trading_configs, pas de la position.
-        Optimisé : 1 requête positions + 1 requête batch configs (SQL IN).
+        exit_market_cap_target comes from user_trading_configs, not the position.
+        Uses 1 position query + 1 batch config query (SQL IN).
         """
         positions = PaperPositionRepository.get_all_open(db)
         if not positions:
@@ -307,6 +334,103 @@ class PaperTradingService:
         return OpenPositionsResponse(positions=items)
 
     @staticmethod
+    def process_buy_signal(db: Session, request: InternalBuySignalRequest) -> None:
+        """Receives a signal from the wallet listener and sends a Telegram alert with action buttons.
+
+        Does not create a position automatically — the user decides via the "Copy Trade" button.
+        """
+        user = UserRepository.get_by_id(db, request.user_id)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"User user_id={request.user_id} not found.",
+            )
+
+        config = UserTradingConfigRepository.get_by_user_id(db, user.id)
+        if not config or not config.bot_active or config.mode != TradingMode.PAPER:
+            return
+
+        if (
+            config.entry_market_cap is not None
+            and request.market_cap is not None
+            and request.market_cap > config.entry_market_cap
+        ):
+            return
+
+        EventService.log(
+            db,
+            user_id=request.user_id,
+            event_type="wallet_signal_received",
+            payload={
+                "user_id": str(request.user_id),
+                "wallet_address": request.wallet_address,
+                "token_address": request.token_address,
+                "token_symbol": request.token_symbol,
+                "entry_price": str(request.entry_price),
+                "market_cap": str(request.market_cap) if request.market_cap else None,
+                "source": request.source,
+                "timestamp": request.timestamp.isoformat() if request.timestamp else None,
+            },
+        )
+        db.commit()
+
+        signal_id = str(uuid4())[:8]
+        _pending_signals[signal_id] = _PendingSignal(
+            request=request,
+            telegram_id=user.telegram_id,
+            created_at=time.monotonic(),
+        )
+
+        dispatch_sync(
+            NotificationPayload(
+                telegram_id=user.telegram_id,
+                text=_build_alert_text(request),
+                reply_markup=_build_alert_keyboard(signal_id, request.token_address),
+            )
+        )
+
+    @staticmethod
+    def execute_copy_trade(
+        db: Session,
+        signal_id: str,
+        telegram_id: int,
+    ) -> SimulateBuyResponse:
+        """Executes a copy trade from a pending signal.
+
+        Called when the user clicks "Copy Trade" in the notification.
+        The signal is consumed — provides native double-click protection.
+        """
+        pending = _pending_signals.get(signal_id)
+        if not pending:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Signal not found or already used.",
+            )
+
+        if pending.telegram_id != telegram_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied.",
+            )
+
+        if time.monotonic() - pending.created_at > _SIGNAL_TTL:
+            del _pending_signals[signal_id]
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="This signal has expired.",
+            )
+
+        del _pending_signals[signal_id]
+
+        buy_request = SimulateBuyRequest(
+            token_address=pending.request.token_address,
+            token_symbol=pending.request.token_symbol,
+            entry_price=pending.request.entry_price,
+            market_cap=pending.request.market_cap,
+        )
+        return PaperTradingService.simulate_buy(db, telegram_id, buy_request)
+
+    @staticmethod
     def is_tp_hit(position: PaperPositionModel, current_price: Decimal) -> bool:
         if not position.take_profit_multiplier or not position.entry_price:
             return False
@@ -318,3 +442,116 @@ class PaperTradingService:
         if not position.exit_market_cap:
             return False
         return current_market_cap >= Decimal(str(position.exit_market_cap))
+
+
+def _fmt(value: Decimal) -> str:
+    return f"{float(value):.10f}".rstrip("0").rstrip(".")
+
+
+def _fmt_mc(market_cap: Decimal) -> str:
+    mc = float(market_cap)
+    if mc >= 1_000_000:
+        return f"${mc / 1_000_000:.2f}M"
+    if mc >= 1_000:
+        return f"${mc / 1_000:.1f}K"
+    return f"${mc:.0f}"
+
+
+def _short_wallet(address: str) -> str:
+    if len(address) <= 10:
+        return address
+    return f"{address[:6]}...{address[-4:]}"
+
+
+def _build_alert_keyboard(signal_id: str, token_address: str) -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🟢 Copy Trade", "callback_data": f"ct:{signal_id}"},
+                {"text": "🔗 DexScreener", "url": f"{_DEX_BASE}/{token_address}"},
+            ],
+            [
+                {"text": "📊 View positions", "callback_data": "vp"},
+            ],
+        ]
+    }
+
+
+def _build_position_keyboard(token_address: str) -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🔗 DexScreener", "url": f"{_DEX_BASE}/{token_address}"},
+                {"text": "📊 Positions", "callback_data": "vp"},
+            ]
+        ]
+    }
+
+
+def _build_alert_text(request: InternalBuySignalRequest) -> str:
+    token = request.token_symbol or "Unknown"
+    price = _fmt(request.entry_price) + " SOL"
+    mc = _fmt_mc(request.market_cap) if request.market_cap else "N/A"
+    wallet = _short_wallet(request.wallet_address) if request.wallet_address else "Unknown"
+    time_str = datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+    return (
+        "🚀 *SMART WALLET BUY*\n\n"
+        f"Wallet: `{wallet}`\n"
+        f"Token: *{token}*\n"
+        f"Address: `{request.token_address}`\n"
+        f"Price: `{price}`\n"
+        f"Market Cap: {mc}\n"
+        f"Source: Wallet tracking\n"
+        f"Time: {time_str} UTC"
+    )
+
+
+def _notify_opened(
+    telegram_id: int,
+    position: PaperPositionModel,
+    take_profit_price: Decimal | None,
+) -> None:
+    token = position.token_symbol or position.token_address[:8]
+    lines = [
+        "🟢 *Paper position opened*",
+        f"Token: *{token}*",
+        f"Address: `{position.token_address}`",
+        f"Entry price: `{_fmt(Decimal(str(position.entry_price)))} SOL`",
+        f"Amount: `{_fmt(Decimal(str(position.amount)))} SOL`",
+    ]
+    if take_profit_price and position.take_profit_multiplier:
+        lines.append(
+            f"Take Profit: `{_fmt(take_profit_price)} SOL`"
+            f" (×{_fmt(Decimal(str(position.take_profit_multiplier)))})"
+        )
+    dispatch_sync(
+        NotificationPayload(
+            telegram_id=telegram_id,
+            text="\n".join(lines),
+            reply_markup=_build_position_keyboard(position.token_address),
+        )
+    )
+
+
+def _notify_closed(telegram_id: int, position: PaperPositionModel) -> None:
+    token = position.token_symbol or position.token_address[:8]
+    lines = [
+        "🔴 *Paper position closed*",
+        f"Token: *{token}*",
+        f"Address: `{position.token_address}`",
+    ]
+    if position.pnl_percent is not None and position.pnl_absolute is not None:
+        sign = "+" if position.pnl_percent >= 0 else ""
+        pct = _fmt(Decimal(str(position.pnl_percent)))
+        abs_val = _fmt(Decimal(str(position.pnl_absolute)))
+        lines.append(f"PnL: `{sign}{pct}%` (`{sign}{abs_val} SOL`)")
+    reason = (position.close_reason or "unknown").replace("_", " ")
+    lines.append(f"Reason: {reason}")
+    dispatch_sync(
+        NotificationPayload(
+            telegram_id=telegram_id,
+            text="\n".join(lines),
+            reply_markup=_build_position_keyboard(position.token_address),
+        )
+    )

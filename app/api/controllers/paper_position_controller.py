@@ -21,14 +21,13 @@ def get_positions_summary(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[PositionsSummaryResponse]:
-    """Retourne les positions ouvertes et fermées avec un résumé PnL agrégé.
+    """Returns open and closed positions with an aggregated PnL summary.
 
-    - Positions ouvertes triées par opened_at DESC.
-    - Positions fermées triées par closed_at DESC.
-    - Résumé : open_count, closed_count, total_pnl_absolute, average_pnl_percent.
+    Open positions sorted by opened_at DESC, closed by closed_at DESC.
+    Summary includes: open_count, closed_count, total_pnl_absolute, average_pnl_percent.
     """
     summary = PaperPositionService.get_positions_summary(db, telegram_id)
-    return ApiResponse.ok(data=summary, message="Positions récupérées avec succès.")
+    return ApiResponse.ok(data=summary, message="Positions retrieved successfully.")
 
 
 @router.get("/{telegram_id}/positions")
@@ -36,7 +35,6 @@ def get_positions(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[list[PaperPositionResponse]]:
-    """Récupère toutes les positions paper d'un utilisateur."""
     positions = PaperPositionService.get_positions(db, telegram_id)
     return ApiResponse.ok(data=positions)
 
@@ -47,9 +45,8 @@ def create_position(
     request: PaperPositionCreateRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[PaperPositionResponse]:
-    """Ouvre une nouvelle position paper pour un utilisateur."""
     position = PaperPositionService.create_position(db, telegram_id, request)
-    return ApiResponse.ok(data=position, message="Position paper ouverte avec succès.")
+    return ApiResponse.ok(data=position, message="Paper position opened successfully.")
 
 
 @router.patch("/{telegram_id}/positions/{position_id}/close")
@@ -59,9 +56,8 @@ def close_position(
     request: PaperPositionCloseRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[PaperPositionResponse]:
-    """Ferme une position paper existante et calcule le PnL."""
     position = PaperPositionService.close_position(db, telegram_id, position_id, request)
-    return ApiResponse.ok(data=position, message="Position paper fermée avec succès.")
+    return ApiResponse.ok(data=position, message="Paper position closed successfully.")
 
 
 @router.delete("/{telegram_id}/positions", status_code=status.HTTP_200_OK)
@@ -69,6 +65,5 @@ def delete_all_positions(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[None]:
-    """Supprime toutes les positions paper d'un utilisateur."""
     PaperPositionService.delete_all_positions(db, telegram_id)
-    return ApiResponse.ok(data=None, message="Toutes les positions paper ont été supprimées.")
+    return ApiResponse.ok(data=None, message="All paper positions deleted.")

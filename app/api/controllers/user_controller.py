@@ -14,9 +14,8 @@ def create_user(
     request: UserCreateRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[UserResponse]:
-    """Crée un nouvel utilisateur et initialise sa configuration par défaut."""
     user = UserService.create_user(db, request)
-    return ApiResponse.ok(data=user, message="Utilisateur créé avec succès.")
+    return ApiResponse.ok(data=user, message="User created successfully.")
 
 
 @router.get("/{telegram_id}")
@@ -24,7 +23,6 @@ def get_user(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[UserResponse]:
-    """Récupère les informations d'un utilisateur par son telegram_id."""
     user = UserService.get_user_by_telegram_id(db, telegram_id)
     return ApiResponse.ok(data=user)
 
@@ -34,6 +32,5 @@ def delete_user(
     telegram_id: int,
     db: Session = Depends(get_db),
 ) -> ApiResponse[None]:
-    """Supprime un utilisateur et toutes ses données liées."""
     UserService.delete_user(db, telegram_id)
-    return ApiResponse.ok(data=None, message="Utilisateur supprimé avec succès.")
+    return ApiResponse.ok(data=None, message="User deleted successfully.")

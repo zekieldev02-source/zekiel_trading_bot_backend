@@ -17,10 +17,10 @@ app.include_router(api_router)
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Capture les exceptions non gérées et retourne une réponse JSON propre."""
+    """Catches unhandled exceptions and returns a clean JSON response."""
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"success": False, "data": None, "message": "Erreur interne du serveur."},
+        content={"success": False, "data": None, "message": "Internal server error."},
     )
 
 

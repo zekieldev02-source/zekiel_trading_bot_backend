@@ -1,8 +1,8 @@
-"""Client pour récupérer les données de marché depuis DexScreener (API publique, sans clé).
+"""Market data client for DexScreener (public API, no key required).
 
-Endpoint : GET /latest/dex/tokens/{addr1,addr2,...}  (max 30 adresses/appel)
-Prix : priceNative de la paire la plus liquide.
-Market cap : marketCap (circulating) si disponible, sinon fdv.
+Endpoint: GET /latest/dex/tokens/{addr1,addr2,...}  (max 30 addresses/call)
+Price: priceNative from the most liquid pair.
+Market cap: marketCap (circulating) if available, otherwise fdv.
 """
 
 import logging
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://api.dexscreener.com"
 _TIMEOUT = 5.0
-_MAX_TOKENS_PER_BATCH = 30  # Limite DexScreener par requête
+_MAX_TOKENS_PER_BATCH = 30  # DexScreener limit per request
 
 
 @dataclass(frozen=True)
@@ -27,9 +27,9 @@ class TokenMarketData:
 async def get_multiple_tokens_market_data(
     token_addresses: list[str],
 ) -> dict[str, TokenMarketData]:
-    """Récupère les données de marché pour plusieurs tokens en un minimum d'appels.
+    """Fetches market data for multiple tokens using as few API calls as possible.
 
-    Les tokens non trouvés ou en erreur sont absents du dict retourné.
+    Tokens not found or that error are absent from the returned dict.
     """
     result: dict[str, TokenMarketData] = {}
 
@@ -68,13 +68,13 @@ async def _fetch_batch(
         resp.raise_for_status()
         pairs: list[dict] = resp.json().get("pairs") or []
     except httpx.RequestError as exc:
-        logger.warning("DexScreener: erreur réseau — %s", exc)
+        logger.warning("DexScreener: network error — %s", exc)
         return result
     except httpx.HTTPStatusError as exc:
         logger.warning("DexScreener: HTTP %s — %s", exc.response.status_code, exc)
         return result
     except (ValueError, KeyError) as exc:
-        logger.warning("DexScreener: réponse invalide — %s", exc)
+        logger.warning("DexScreener: invalid response — %s", exc)
         return result
 
     pairs_by_token: dict[str, list[dict]] = {}
@@ -94,7 +94,7 @@ async def _fetch_batch(
 
 
 def _best_pair_to_market_data(pairs: list[dict]) -> TokenMarketData | None:
-    """Sélectionne la paire la plus liquide et en extrait price + market_cap."""
+    """Selects the most liquid pair and extracts price and market_cap."""
     sorted_pairs = sorted(
         pairs,
         key=lambda p: float((p.get("liquidity") or {}).get("usd") or 0),
@@ -110,7 +110,7 @@ def _best_pair_to_market_data(pairs: list[dict]) -> TokenMarketData | None:
         except InvalidOperation:
             continue
 
-        # Préférer marketCap (circulating) sur fdv (fully diluted)
+        # Prefer marketCap (circulating) over fdv (fully diluted)
         mc_raw = pair.get("marketCap") or pair.get("fdv")
         market_cap: Decimal | None = None
         if mc_raw is not None:

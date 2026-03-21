@@ -2,10 +2,10 @@ from enum import Enum
 
 
 class CloseReason(str, Enum):
-    """Raison de fermeture d'une position paper."""
+    """Reason for closing a paper position."""
 
-    TP_HIT = "tp_hit"              # Take-profit atteint
-    EXIT_MC_HIT = "exit_mc_hit"    # Market cap de sortie atteinte
-    MANUAL_CLOSE = "manual_close"  # Fermeture manuelle via commande
-    BOT_STOP = "bot_stop"          # Bot arrêté avec positions ouvertes
-    CANCELLED = "cancelled"        # Position annulée avant exécution
+    TP_HIT = "tp_hit"              # Take-profit reached
+    EXIT_MC_HIT = "exit_mc_hit"    # Exit market cap reached
+    MANUAL_CLOSE = "manual_close"  # Manually closed via command
+    BOT_STOP = "bot_stop"          # Bot stopped with open positions
+    CANCELLED = "cancelled"        # Position cancelled before execution

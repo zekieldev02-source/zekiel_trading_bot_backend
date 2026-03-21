@@ -31,7 +31,6 @@ class UserModel(Base, TimestampMixin):
     first_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    # Relations
     trading_config: Mapped["UserTradingConfigModel"] = relationship(
         "UserTradingConfigModel",
         back_populates="user",

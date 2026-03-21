@@ -18,14 +18,14 @@ class ResetService:
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Utilisateur avec telegram_id={telegram_id} introuvable.",
+                detail=f"User with telegram_id={telegram_id} not found.",
             )
 
         config = UserTradingConfigRepository.get_by_user_id(db, user.id)
         if not config:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Configuration de trading introuvable pour cet utilisateur.",
+                detail="Trading configuration not found for this user.",
             )
 
         default_config = UserTradingConfigMapper.to_default_model(user.id)

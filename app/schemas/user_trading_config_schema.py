@@ -10,10 +10,7 @@ from app.schemas.common_schema import OrmBaseSchema
 
 
 class UserTradingConfigUpdateRequest(BaseModel):
-    """
-    Payload pour mettre à jour la configuration de trading.
-    Tous les champs sont optionnels : on ne met à jour que ce qui est fourni.
-    """
+    """Payload to update the trading configuration. Only provided fields are updated."""
 
     wallet_address: str | None = Field(None, max_length=64)
     trading_wallet_public_key: str | None = Field(None, max_length=64)
@@ -27,7 +24,7 @@ class UserTradingConfigUpdateRequest(BaseModel):
 
 
 class UserTradingConfigResponse(OrmBaseSchema):
-    """Représentation complète de la configuration de trading d'un utilisateur."""
+    """Full representation of a user's trading configuration."""
 
     id: uuid.UUID
     user_id: uuid.UUID
