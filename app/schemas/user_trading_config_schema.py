@@ -16,6 +16,7 @@ class UserTradingConfigUpdateRequest(BaseModel):
     trading_wallet_public_key: str | None = Field(None, max_length=64)
     trade_amount: Decimal | None = Field(None, gt=0)
     tp_multiplier: Decimal | None = Field(None, ge=Decimal("1.01"))
+    stop_loss_multiplier: Decimal | None = Field(None, gt=Decimal("0"), lt=Decimal("1"))
     entry_market_cap: Decimal | None = Field(None, gt=0)
     exit_market_cap: Decimal | None = Field(None, gt=0)
     mode: TradingMode | None = None
@@ -32,6 +33,7 @@ class UserTradingConfigResponse(OrmBaseSchema):
     trading_wallet_public_key: str | None
     trade_amount: Decimal | None
     tp_multiplier: Decimal | None
+    stop_loss_multiplier: Decimal | None
     entry_market_cap: Decimal | None
     exit_market_cap: Decimal | None
     mode: TradingMode

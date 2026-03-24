@@ -34,6 +34,7 @@ class UserTradingConfigModel(Base, TimestampMixin):
 
     trade_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
     tp_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    stop_loss_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
     entry_market_cap: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
     exit_market_cap: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
 

@@ -40,6 +40,7 @@ class PaperPositionModel(Base, TimestampMixin):
     entry_market_cap: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
     exit_market_cap: Mapped[Decimal | None] = mapped_column(Numeric(20, 2), nullable=True)
     take_profit_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    stop_loss_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
 
     status: Mapped[PositionStatus] = mapped_column(
         SAEnum(PositionStatus, name="position_status", values_callable=lambda x: [e.value for e in x]),

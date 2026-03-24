@@ -22,6 +22,7 @@ class UserTradingConfigMapper:
             trading_wallet_public_key=None,
             trade_amount=None,
             tp_multiplier=None,
+            stop_loss_multiplier=None,
             entry_market_cap=None,
             exit_market_cap=None,
         )
