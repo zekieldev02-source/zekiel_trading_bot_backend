@@ -1,6 +1,4 @@
-import time
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -27,21 +25,11 @@ from app.schemas.paper_trading_schema import (
 )
 from app.services.event_service import EventService
 from app.services.notification_service import NotificationPayload, dispatch_sync
+from app.services.state.redis_service import RedisService
 
 _logger = __import__("logging").getLogger(__name__)
 
 _DEX_BASE = "https://dexscreener.com/solana"
-_SIGNAL_TTL = 600.0  # 10 minutes
-
-
-@dataclass
-class _PendingSignal:
-    request: InternalBuySignalRequest
-    telegram_id: int
-    created_at: float
-
-
-_pending_signals: dict[str, _PendingSignal] = {}
 
 
 class PaperTradingService:
@@ -399,11 +387,10 @@ class PaperTradingService:
         db.commit()
 
         signal_id = str(uuid4())[:8]
-        _pending_signals[signal_id] = _PendingSignal(
-            request=request,
-            telegram_id=user.telegram_id,
-            created_at=time.monotonic(),
-        )
+        RedisService.set_pending_signal(signal_id, {
+            "request": request.model_dump(mode="json"),
+            "telegram_id": user.telegram_id,
+        })
 
         dispatch_sync(
             NotificationPayload(
@@ -424,33 +411,27 @@ class PaperTradingService:
         Called when the user clicks "Copy Trade" in the notification.
         The signal is consumed — provides native double-click protection.
         """
-        pending = _pending_signals.get(signal_id)
-        if not pending:
+        data = RedisService.get_pending_signal(signal_id)
+        if not data:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Signal not found or already used.",
+                status_code=status.HTTP_410_GONE,
+                detail="Signal not found, already used, or expired.",
             )
 
-        if pending.telegram_id != telegram_id:
+        if data["telegram_id"] != telegram_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied.",
             )
 
-        if time.monotonic() - pending.created_at > _SIGNAL_TTL:
-            del _pending_signals[signal_id]
-            raise HTTPException(
-                status_code=status.HTTP_410_GONE,
-                detail="This signal has expired.",
-            )
+        RedisService.delete_pending_signal(signal_id)
 
-        del _pending_signals[signal_id]
-
+        pending_request = InternalBuySignalRequest.model_validate(data["request"])
         buy_request = SimulateBuyRequest(
-            token_address=pending.request.token_address,
-            token_symbol=pending.request.token_symbol,
-            entry_price=pending.request.entry_price,
-            market_cap=pending.request.market_cap,
+            token_address=pending_request.token_address,
+            token_symbol=pending_request.token_symbol,
+            entry_price=pending_request.entry_price,
+            market_cap=pending_request.market_cap,
         )
         return PaperTradingService.simulate_buy(db, telegram_id, buy_request)
 

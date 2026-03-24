@@ -31,6 +31,7 @@ class UserTradingConfigModel(Base, TimestampMixin):
 
     wallet_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     trading_wallet_public_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    encrypted_private_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
     trade_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
     tp_multiplier: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)

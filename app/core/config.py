@@ -24,5 +24,9 @@ class Settings(BaseSettings):
     SOLANA_RPC_URL: str = "https://api.mainnet-beta.solana.com"
     SOLANA_RPC_TIMEOUT_SECONDS: float = 5.0
 
+    REDIS_URL: str = "redis://localhost:6379/0"
+
+    ENCRYPTION_MASTER_KEY: str = ""
+
 
 settings = Settings()

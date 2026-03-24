@@ -2,7 +2,7 @@ from enum import Enum
 
 
 class TradingMode(str, Enum):
-    """Trading mode: paper simulation or live."""
-
     PAPER = "paper"
+    MANUAL = "manual"
+    AUTO = "auto"
     LIVE = "live"
