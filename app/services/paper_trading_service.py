@@ -28,6 +28,8 @@ from app.schemas.paper_trading_schema import (
 from app.services.event_service import EventService
 from app.services.notification_service import NotificationPayload, dispatch_sync
 
+_logger = __import__("logging").getLogger(__name__)
+
 _DEX_BASE = "https://dexscreener.com/solana"
 _SIGNAL_TTL = 600.0  # 10 minutes
 
@@ -123,6 +125,13 @@ class PaperTradingService:
             else None
         )
 
+        sl_multiplier = Decimal(str(config.stop_loss_multiplier)) if config.stop_loss_multiplier else None
+        stop_loss_price = (
+            (request.entry_price * sl_multiplier).quantize(Decimal("0.000000000001"))
+            if sl_multiplier
+            else None
+        )
+
         position = PaperPositionModel(
             user_id=user.id,
             token_address=request.token_address,
@@ -132,6 +141,7 @@ class PaperTradingService:
             quantity=quantity,
             entry_market_cap=request.market_cap,
             take_profit_multiplier=tp_multiplier,
+            stop_loss_multiplier=sl_multiplier,
             status=PositionStatus.OPEN,
             opened_at=datetime.now(timezone.utc),
         )
@@ -166,7 +176,7 @@ class PaperTradingService:
             )
 
         db.refresh(position)
-        _notify_opened(telegram_id, position, take_profit_price)
+        _notify_opened(telegram_id, position, take_profit_price, stop_loss_price)
         return PaperPositionMapper.to_simulate_buy_response(position, take_profit_price)
 
     @staticmethod
@@ -320,6 +330,11 @@ class PaperTradingService:
                         if pos.take_profit_multiplier is not None
                         else None
                     ),
+                    stop_loss_multiplier=(
+                        Decimal(str(pos.stop_loss_multiplier))
+                        if pos.stop_loss_multiplier is not None
+                        else None
+                    ),
                     entry_market_cap=(
                         Decimal(str(pos.entry_market_cap))
                         if pos.entry_market_cap is not None
@@ -348,6 +363,10 @@ class PaperTradingService:
 
         config = UserTradingConfigRepository.get_by_user_id(db, user.id)
         if not config or not config.bot_active or config.mode != TradingMode.PAPER:
+            _logger.info(
+                "[SIGNAL] user=%s token=%s — ignoré (bot inactif ou mode non PAPER).",
+                request.user_id, request.token_address[:8],
+            )
             return
 
         if (
@@ -355,6 +374,11 @@ class PaperTradingService:
             and request.market_cap is not None
             and request.market_cap > config.entry_market_cap
         ):
+            _logger.info(
+                "[SIGNAL] user=%s token=%s — ignoré (MC %s > seuil %s).",
+                request.user_id, request.token_address[:8],
+                request.market_cap, config.entry_market_cap,
+            )
             return
 
         EventService.log(
@@ -467,11 +491,11 @@ def _build_alert_keyboard(signal_id: str, token_address: str) -> dict:
     return {
         "inline_keyboard": [
             [
-                {"text": "🟢 Copier le trade", "callback_data": f"ct:{signal_id}"},
+                {"text": "🟢 Copy Trade", "callback_data": f"ct:{signal_id}"},
                 {"text": "🔗 DexScreener", "url": f"{_DEX_BASE}/{token_address}"},
             ],
             [
-                {"text": "📊 Voir les positions", "callback_data": "vp"},
+                {"text": "📊 View positions", "callback_data": "vp"},
             ],
         ]
     }
@@ -488,6 +512,7 @@ def _build_position_keyboard(token_address: str) -> dict:
     }
 
 
+
 def _build_alert_text(request: InternalBuySignalRequest) -> str:
     token = request.token_symbol or "Unknown"
     price = _fmt(request.entry_price) + " SOL"
@@ -497,13 +522,13 @@ def _build_alert_text(request: InternalBuySignalRequest) -> str:
 
     return (
         "🚀 *SMART WALLET BUY*\n\n"
-        f"Wallet : `{wallet}`\n"
-        f"Token : *{token}*\n"
-        f"Adresse : `{request.token_address}`\n"
-        f"Prix : `{price}`\n"
-        f"Market Cap : {mc}\n"
-        f"Source : Suivi de wallet\n"
-        f"Heure : {time_str} UTC"
+        f"Wallet: `{wallet}`\n"
+        f"Token: *{token}*\n"
+        f"Address: `{request.token_address}`\n"
+        f"Price: `{price}`\n"
+        f"Market Cap: {mc}\n"
+        f"Source: Wallet tracking\n"
+        f"Time: {time_str} UTC"
     )
 
 
@@ -511,19 +536,25 @@ def _notify_opened(
     telegram_id: int,
     position: PaperPositionModel,
     take_profit_price: Decimal | None,
+    stop_loss_price: Decimal | None,
 ) -> None:
     token = position.token_symbol or position.token_address[:8]
     lines = [
-        "🟢 *Position paper ouverte*",
-        f"Token : *{token}*",
-        f"Adresse : `{position.token_address}`",
-        f"Prix d'entrée : `{_fmt(Decimal(str(position.entry_price)))} SOL`",
-        f"Montant : `{_fmt(Decimal(str(position.amount)))} SOL`",
+        "🟢 *Paper position opened*",
+        f"Token: *{token}*",
+        f"Address: `{position.token_address}`",
+        f"Entry price: `{_fmt(Decimal(str(position.entry_price)))} SOL`",
+        f"Amount: `{_fmt(Decimal(str(position.amount)))} SOL`",
     ]
     if take_profit_price and position.take_profit_multiplier:
         lines.append(
-            f"Take Profit : `{_fmt(take_profit_price)} SOL`"
+            f"Take Profit: `{_fmt(take_profit_price)} SOL`"
             f" (×{_fmt(Decimal(str(position.take_profit_multiplier)))})"
+        )
+    if stop_loss_price and position.stop_loss_multiplier:
+        lines.append(
+            f"Stop-Loss: `{_fmt(stop_loss_price)} SOL`"
+            f" (-{_fmt((Decimal('1') - Decimal(str(position.stop_loss_multiplier))) * Decimal('100'))}%)"
         )
     dispatch_sync(
         NotificationPayload(
@@ -537,17 +568,17 @@ def _notify_opened(
 def _notify_closed(telegram_id: int, position: PaperPositionModel) -> None:
     token = position.token_symbol or position.token_address[:8]
     lines = [
-        "🔴 *Position paper fermée*",
-        f"Token : *{token}*",
-        f"Adresse : `{position.token_address}`",
+        "🔴 *Paper position closed*",
+        f"Token: *{token}*",
+        f"Address: `{position.token_address}`",
     ]
     if position.pnl_percent is not None and position.pnl_absolute is not None:
         sign = "+" if position.pnl_percent >= 0 else ""
         pct = _fmt(Decimal(str(position.pnl_percent)))
         abs_val = _fmt(Decimal(str(position.pnl_absolute)))
-        lines.append(f"PnL : `{sign}{pct}%` (`{sign}{abs_val} SOL`)")
-    reason = _fmt_close_reason_fr(position.close_reason)
-    lines.append(f"Raison : {reason}")
+        lines.append(f"PnL: `{sign}{pct}%` (`{sign}{abs_val} SOL`)")
+    reason = _fmt_close_reason_en(position.close_reason)
+    lines.append(f"Reason: {reason}")
     dispatch_sync(
         NotificationPayload(
             telegram_id=telegram_id,
@@ -557,12 +588,13 @@ def _notify_closed(telegram_id: int, position: PaperPositionModel) -> None:
     )
 
 
-def _fmt_close_reason_fr(reason: str | None) -> str:
+def _fmt_close_reason_en(reason: str | None) -> str:
     mapping = {
-        "tp_hit": "TP atteint",
-        "exit_mc_hit": "MC de sortie atteinte",
-        "manual_close": "fermeture manuelle",
-        "bot_stop": "bot arrêté",
-        "cancelled": "annulé",
+        "tp_hit": "TP hit",
+        "stop_loss_hit": "Stop-loss hit",
+        "exit_mc_hit": "Exit MC hit",
+        "manual_close": "manual close",
+        "bot_stop": "bot stopped",
+        "cancelled": "cancelled",
     }
-    return mapping.get(reason or "", (reason or "fermé").replace("_", " "))
+    return mapping.get(reason or "", (reason or "closed").replace("_", " "))
