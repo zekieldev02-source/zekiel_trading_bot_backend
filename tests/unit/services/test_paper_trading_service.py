@@ -27,6 +27,7 @@ def _config(**kw) -> MagicMock:
     c.wallet_address = kw.get("wallet_address", "SoWatcherWallet1")
     c.trade_amount = kw.get("trade_amount", Decimal("0.5"))
     c.tp_multiplier = kw.get("tp_multiplier", Decimal("2.0"))
+    c.stop_loss_multiplier = kw.get("stop_loss_multiplier", None)
     c.entry_market_cap = kw.get("entry_market_cap", None)
     c.exit_market_cap = kw.get("exit_market_cap", None)
     return c
