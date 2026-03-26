@@ -337,10 +337,11 @@ class PaperTradingService:
         return OpenPositionsResponse(positions=items)
 
     @staticmethod
-    def process_buy_signal(db: Session, request: InternalBuySignalRequest) -> None:
-        """Receives a signal from the wallet listener and sends a Telegram alert with action buttons.
+    async def process_buy_signal(db: Session, request: InternalBuySignalRequest) -> None:
+        """Receives a signal from the wallet listener and routes it by trading mode.
 
-        Does not create a position automatically — the user decides via the "Copy Trade" button.
+        PAPER: sends a Telegram alert with Copy Trade button.
+        AUTO:  executes the swap immediately via Jupiter.
         """
         user = UserRepository.get_by_id(db, request.user_id)
         if not user:
@@ -350,10 +351,17 @@ class PaperTradingService:
             )
 
         config = UserTradingConfigRepository.get_by_user_id(db, user.id)
-        if not config or not config.bot_active or config.mode != TradingMode.PAPER:
+        if not config or not config.bot_active:
             _logger.info(
-                "[SIGNAL] user=%s token=%s — ignoré (bot inactif ou mode non PAPER).",
+                "[SIGNAL] user=%s token=%s — ignoré (bot inactif).",
                 request.user_id, request.token_address[:8],
+            )
+            return
+
+        if config.mode not in (TradingMode.PAPER, TradingMode.AUTO):
+            _logger.info(
+                "[SIGNAL] user=%s token=%s — ignoré (mode=%s non géré).",
+                request.user_id, request.token_address[:8], config.mode,
             )
             return
 
@@ -385,6 +393,19 @@ class PaperTradingService:
             },
         )
         db.commit()
+
+        if config.mode == TradingMode.AUTO:
+            from app.services.live_trading_service import execute_auto_buy, LiveTradingError
+            try:
+                await execute_auto_buy(db, request)
+            except LiveTradingError as exc:
+                _logger.error("[LIVE] user=%s token=%s — trade failed: %s",
+                              request.user_id, request.token_address[:8], exc)
+                dispatch_sync(NotificationPayload(
+                    telegram_id=user.telegram_id,
+                    text=f"⚠️ *Auto trade failed*\nToken: `{request.token_address}`\nReason: {exc}",
+                ))
+            return
 
         signal_id = str(uuid4())[:8]
         RedisService.set_pending_signal(signal_id, {

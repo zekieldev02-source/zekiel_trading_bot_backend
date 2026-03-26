@@ -59,6 +59,8 @@ class PaperPositionModel(Base, TimestampMixin):
     pnl_absolute: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
     pnl_percent: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
 
+    txid: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
     user: Mapped["UserModel"] = relationship(
         "UserModel",
         back_populates="paper_positions",

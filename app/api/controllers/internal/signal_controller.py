@@ -15,9 +15,9 @@ router = APIRouter(
 
 
 @router.post("/signals/buy", status_code=status.HTTP_202_ACCEPTED)
-def process_buy_signal(
+async def process_buy_signal(
     request: InternalBuySignalRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[None]:
-    PaperTradingService.process_buy_signal(db, request)
+    await PaperTradingService.process_buy_signal(db, request)
     return ApiResponse.ok(data=None, message="Signal received — alert sent to user.")
