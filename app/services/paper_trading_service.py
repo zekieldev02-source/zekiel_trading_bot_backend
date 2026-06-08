@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.enums.close_reason import CloseReason
 from app.core.enums.position_status import PositionStatus
 from app.core.enums.trading_mode import TradingMode
 from app.mappers.paper_position_mapper import PaperPositionMapper
@@ -14,7 +15,7 @@ from app.models.paper_position_model import PaperPositionModel
 from app.repositories.paper_position_repository import PaperPositionRepository
 from app.repositories.user_repository import UserRepository
 from app.repositories.user_trading_config_repository import UserTradingConfigRepository
-from app.schemas.internal_schema import InternalBuySignalRequest
+from app.schemas.internal_schema import InternalBuySignalRequest, InternalSellSignalRequest
 from app.schemas.paper_trading_schema import (
     ClosePositionRequest,
     ClosePositionResponse,
@@ -115,7 +116,7 @@ class PaperTradingService:
 
         sl_multiplier = Decimal(str(config.stop_loss_multiplier)) if config.stop_loss_multiplier else None
         stop_loss_price = (
-            (request.entry_price * sl_multiplier).quantize(Decimal("0.000000000001"))
+            (request.entry_price * (Decimal("1") - sl_multiplier)).quantize(Decimal("0.000000000001"))
             if sl_multiplier
             else None
         )
@@ -234,11 +235,49 @@ class PaperTradingService:
         return position
 
     @staticmethod
-    def close_position(
+    async def close_position(
         db: Session,
         position_id: uuid.UUID,
         request: ClosePositionRequest,
     ) -> ClosePositionResponse:
+        """Close a position. In AUTO mode, executes a real Jupiter sell first."""
+        position = PaperPositionRepository.get_by_id(db, position_id)
+        if not position:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Paper position id={position_id} not found.",
+            )
+
+        if position.status != PositionStatus.OPEN:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Position is already {position.status.value}, cannot close it.",
+            )
+
+        config = UserTradingConfigRepository.get_by_user_id(db, position.user_id)
+        if config and config.mode == TradingMode.AUTO:
+            from app.services.live_trading_service import execute_auto_sell, LiveTradingError
+            try:
+                result = await execute_auto_sell(db, position.user_id, position.token_address)
+                if result:
+                    return PaperPositionMapper.to_close_position_response(result)
+            except LiveTradingError as exc:
+                _logger.error(
+                    "[MANUAL CLOSE AUTO] position=%s failed: %s", position_id, exc
+                )
+                user = UserRepository.get_by_id(db, position.user_id)
+                if user:
+                    from app.services.notification_service import NotificationPayload, dispatch_sync
+                    dispatch_sync(NotificationPayload(
+                        telegram_id=user.telegram_id,
+                        text=(
+                            f"⚠️ *Auto sell failed — closing position in DB only*\n\n"
+                            f"Reason: {exc}\n\n"
+                            "_Your tokens may still be in the wallet. Sell manually on Axiom._"
+                        ),
+                    ))
+            # Fall through to DB-only close if live sell failed
+
         position = PaperTradingService._apply_close(db, position_id, request)
         db.commit()
         db.refresh(position)
@@ -248,7 +287,7 @@ class PaperTradingService:
         return PaperPositionMapper.to_close_position_response(position)
 
     @staticmethod
-    def close_multiple_positions(
+    async def close_multiple_positions(
         db: Session,
         items: list[tuple[uuid.UUID, ClosePositionRequest]],
     ) -> list[ClosePositionResponse]:
@@ -260,8 +299,10 @@ class PaperTradingService:
 
         for position_id, request in items:
             try:
-                model = PaperTradingService._apply_close(db, position_id, request)
-                closed.append(model)
+                response = await PaperTradingService.close_position(db, position_id, request)
+                model = PaperPositionRepository.get_by_id(db, position_id)
+                if model:
+                    closed.append(model)
             except HTTPException as exc:
                 if exc.status_code in (status.HTTP_404_NOT_FOUND, status.HTTP_409_CONFLICT):
                     continue
@@ -269,15 +310,6 @@ class PaperTradingService:
 
         if not closed:
             return []
-
-        db.commit()
-        user_ids = list({m.user_id for m in closed})
-        users = {u.id: u for uid in user_ids if (u := UserRepository.get_by_id(db, uid))}
-        for model in closed:
-            db.refresh(model)
-            user = users.get(model.user_id)
-            if user:
-                _notify_closed(user.telegram_id, model)
 
         return [PaperPositionMapper.to_close_position_response(m) for m in closed]
 
@@ -401,9 +433,15 @@ class PaperTradingService:
             except LiveTradingError as exc:
                 _logger.error("[LIVE] user=%s token=%s — trade failed: %s",
                               request.user_id, request.token_address[:8], exc)
+                token = request.token_symbol or request.token_address[:8]
                 dispatch_sync(NotificationPayload(
                     telegram_id=user.telegram_id,
-                    text=f"⚠️ *Auto trade failed*\nToken: `{request.token_address}`\nReason: {exc}",
+                    text=(
+                        f"⚠️ *Auto trade échoué*\n"
+                        f"Token: *{token}*\n"
+                        f"Adresse: `{request.token_address}`\n\n"
+                        f"{exc}"
+                    ),
                 ))
             return
 
@@ -420,6 +458,92 @@ class PaperTradingService:
                 reply_markup=_build_alert_keyboard(signal_id, request.token_address),
             )
         )
+
+    @staticmethod
+    async def process_sell_signal(db: Session, request: InternalSellSignalRequest) -> bool:
+        """Receives a sell signal and closes the open position for this user+token.
+
+        AUTO:   executes real Jupiter sell.
+        PAPER:  closes paper position at current DexScreener price.
+        MANUAL: notifies the user that the tracked wallet sold.
+
+        Returns True if a position was found and processed, False otherwise.
+        """
+        user = UserRepository.get_by_id(db, request.user_id)
+        if not user:
+            return False
+
+        config = UserTradingConfigRepository.get_by_user_id(db, user.id)
+        if not config:
+            return False
+
+        # Always process sell signals to close positions, regardless of bot_active.
+        # If the tracked wallet exits, we must follow even if the bot was stopped.
+
+        if config.mode == TradingMode.MANUAL:
+            # Notify only — let the user decide
+            position = PaperPositionRepository.get_open_by_user_and_token(
+                db, request.user_id, request.token_address
+            )
+            if position:
+                token = position.token_symbol or request.token_address[:8]
+                dispatch_sync(NotificationPayload(
+                    telegram_id=user.telegram_id,
+                    text=(
+                        f"⚠️ *Tracked wallet sold {token}*\n\n"
+                        f"Address: `{request.token_address}`\n"
+                        "The smart wallet exited this position.\n"
+                        "_Close your position manually if you want to follow._"
+                    ),
+                    reply_markup={"inline_keyboard": [[
+                        {"text": "📈 Positions", "callback_data": "vp"},
+                    ]]},
+                ))
+            return position is not None
+
+        if config.mode == TradingMode.AUTO:
+            from app.services.live_trading_service import execute_auto_sell, LiveTradingError
+            try:
+                position = await execute_auto_sell(db, request.user_id, request.token_address)
+                return position is not None
+            except LiveTradingError as exc:
+                _logger.error(
+                    "[LIVE SELL] user=%s token=%s failed: %s",
+                    request.user_id, request.token_address[:8], exc,
+                )
+                dispatch_sync(NotificationPayload(
+                    telegram_id=user.telegram_id,
+                    text=(
+                        f"⚠️ *Auto sell failed*\n"
+                        f"Token: `{request.token_address}`\n\n"
+                        f"Reason: {exc}\n\n"
+                        "_Close manually via /positions if needed._"
+                    ),
+                ))
+                return False
+
+        if config.mode == TradingMode.PAPER:
+            position = PaperPositionRepository.get_open_by_user_and_token(
+                db, request.user_id, request.token_address
+            )
+            if not position:
+                return False
+
+            # Try to get current price for accurate PnL
+            from app.clients.market_data_client import get_token_market_data
+            market_data = await get_token_market_data(request.token_address)
+            current_price = market_data.price if market_data else None
+            exit_price = Decimal(str(current_price)) if current_price else Decimal(str(position.entry_price))
+
+            close_request = ClosePositionRequest(
+                exit_price=exit_price,
+                exit_market_cap=None,
+                close_reason=CloseReason.WALLET_SOLD,
+            )
+            await PaperTradingService.close_position(db, position.id, close_request)
+            return True
+
+        return False
 
     @staticmethod
     def execute_copy_trade(
@@ -460,8 +584,17 @@ class PaperTradingService:
     def is_tp_hit(position: PaperPositionModel, current_price: Decimal) -> bool:
         if not position.take_profit_multiplier or not position.entry_price:
             return False
-        tp_price = position.entry_price * Decimal(str(position.take_profit_multiplier))
+        tp_price = Decimal(str(position.entry_price)) * Decimal(str(position.take_profit_multiplier))
         return current_price >= tp_price
+
+    @staticmethod
+    def is_sl_hit(position: PaperPositionModel, current_price: Decimal) -> bool:
+        if not position.stop_loss_multiplier or not position.entry_price:
+            return False
+        # stop_loss_multiplier stored as loss fraction (0.20 = 20% loss).
+        # SL triggers when price drops by that fraction from entry.
+        sl_price = Decimal(str(position.entry_price)) * (Decimal("1") - Decimal(str(position.stop_loss_multiplier)))
+        return current_price <= sl_price
 
     @staticmethod
     def is_exit_mc_hit(position: PaperPositionModel, current_market_cap: Decimal) -> bool:
@@ -556,7 +689,7 @@ def _notify_opened(
     if stop_loss_price and position.stop_loss_multiplier:
         lines.append(
             f"Stop-Loss: `{_fmt(stop_loss_price)} SOL`"
-            f" (-{_fmt((Decimal('1') - Decimal(str(position.stop_loss_multiplier))) * Decimal('100'))}%)"
+            f" (-{_fmt(Decimal(str(position.stop_loss_multiplier)) * Decimal('100'))}%)"
         )
     dispatch_sync(
         NotificationPayload(
@@ -598,5 +731,6 @@ def _fmt_close_reason_en(reason: str | None) -> str:
         "manual_close": "manual close",
         "bot_stop": "bot stopped",
         "cancelled": "cancelled",
+        "wallet_sold": "tracked wallet sold",
     }
     return mapping.get(reason or "", (reason or "closed").replace("_", " "))

@@ -27,12 +27,12 @@ def simulate_buy(
 
 
 @router.patch("/positions/{position_id}/close", status_code=status.HTTP_200_OK)
-def close_position(
+async def close_position(
     position_id: uuid.UUID,
     request: ClosePositionRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[ClosePositionResponse]:
-    result = PaperTradingService.close_position(db, position_id, request)
+    result = await PaperTradingService.close_position(db, position_id, request)
     return ApiResponse.ok(data=result, message="Paper position closed successfully.")
 
 

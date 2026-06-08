@@ -10,3 +10,4 @@ class CloseReason(str, Enum):
     MANUAL_CLOSE = "manual_close"  # Manually closed via command
     BOT_STOP = "bot_stop"          # Bot stopped with open positions
     CANCELLED = "cancelled"        # Position cancelled before execution
+    WALLET_SOLD = "wallet_sold"    # Tracked wallet sold — auto-follow exit

@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -25,6 +26,43 @@ class KeyManagerService:
         The raw private key is never stored or logged.
         """
         keypair = Keypair()
+        public_key = str(keypair.pubkey())
+        encrypted = KeyManagerService._encrypt(bytes(keypair))
+        return public_key, encrypted
+
+    @staticmethod
+    def import_wallet(raw_private_key: str) -> tuple[str, str]:
+        """Import an existing Solana wallet from a raw private key string.
+
+        Accepts:
+        - Base58 string (Phantom export — "Settings → Export Private Key")
+        - JSON int array "[1,2,...,64]" (full 64-byte keypair)
+        - JSON int array "[1,2,...,32]" (seed only — 32 bytes)
+
+        Returns (public_key, encrypted_private_key).
+        Raises ValueError if the format is invalid.
+        """
+        raw = raw_private_key.strip()
+        try:
+            if raw.startswith("["):
+                byte_list = json.loads(raw)
+                if not isinstance(byte_list, list) or not all(isinstance(b, int) for b in byte_list):
+                    raise ValueError("Expected a JSON array of integers.")
+                key_bytes = bytes(byte_list)
+                if len(key_bytes) == 64:
+                    keypair = Keypair.from_bytes(key_bytes)
+                elif len(key_bytes) == 32:
+                    keypair = Keypair.from_seed(key_bytes)
+                else:
+                    raise ValueError(f"Invalid key length: {len(key_bytes)} bytes. Expected 32 or 64.")
+            else:
+                # Base58 string — Phantom "Export Private Key" default format
+                keypair = Keypair.from_base58_string(raw)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"Could not parse private key: {exc}") from exc
+
         public_key = str(keypair.pubkey())
         encrypted = KeyManagerService._encrypt(bytes(keypair))
         return public_key, encrypted

@@ -100,7 +100,7 @@ async def _tick() -> None:
         ]
 
         try:
-            responses = PaperTradingService.close_multiple_positions(db, items)
+            responses = await PaperTradingService.close_multiple_positions(db, items)
         except Exception:
             logger.exception(
                 "Error during batch close (%d positions) — tick skipped.",
@@ -132,6 +132,8 @@ def _evaluate(
 
     if PaperTradingService.is_tp_hit(position, current_price):
         close_reason = CloseReason.TP_HIT
+    elif PaperTradingService.is_sl_hit(position, current_price):
+        close_reason = CloseReason.STOP_LOSS_HIT
     elif (
         config.exit_market_cap is not None
         and current_mc is not None

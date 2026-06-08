@@ -19,6 +19,14 @@ class ActiveUsersResponse(BaseModel):
     users: list[ActiveUserResponse]
 
 
+class InternalSellSignalRequest(BaseModel):
+    user_id: uuid.UUID
+    wallet_address: str | None = Field(None, max_length=64)
+    token_address: str = Field(..., max_length=64)
+    source: str | None = None
+    timestamp: datetime | None = None
+
+
 class InternalBuySignalRequest(BaseModel):
     user_id: uuid.UUID
     wallet_address: str | None = Field(None, max_length=64)

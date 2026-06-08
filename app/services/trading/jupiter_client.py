@@ -22,6 +22,12 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 _LAMPORTS_PER_SOL = 1_000_000_000
 _DEFAULT_SLIPPAGE_BPS = 300
 
+# Persistent client — avoids TCP/TLS handshake on every request (~50-100ms saved per call)
+_client = httpx.AsyncClient(
+    timeout=_TIMEOUT,
+    limits=httpx.Limits(max_keepalive_connections=5, max_connections=10),
+)
+
 
 class JupiterError(Exception):
     pass
@@ -55,8 +61,7 @@ async def get_quote(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(_QUOTE_URL, params=params)
+        resp = await _client.get(_QUOTE_URL, params=params)
 
         if resp.status_code != 200:
             raise JupiterError(
@@ -75,6 +80,53 @@ async def get_quote(
 
     except httpx.RequestError as exc:
         raise JupiterError(f"Jupiter quote request failed: {exc}") from exc
+
+
+async def get_quote_sell(
+    input_mint: str,
+    raw_amount: int,
+    slippage_bps: int = _DEFAULT_SLIPPAGE_BPS,
+) -> dict:
+    """Get the best swap route from input_mint (token) to SOL.
+
+    Args:
+        input_mint: Token address to sell.
+        raw_amount: Amount in token base units (quantity × 10^decimals).
+        slippage_bps: Slippage tolerance in basis points.
+
+    Returns:
+        Raw Jupiter quote response dict.
+
+    Raises:
+        JupiterError: If the API call fails or returns no route.
+    """
+    params = {
+        "inputMint": input_mint,
+        "outputMint": SOL_MINT,
+        "amount": raw_amount,
+        "slippageBps": slippage_bps,
+    }
+
+    try:
+        resp = await _client.get(_QUOTE_URL, params=params)
+
+        if resp.status_code != 200:
+            raise JupiterError(
+                f"Jupiter sell quote API returned {resp.status_code}: {resp.text[:200]}"
+            )
+
+        data = resp.json()
+        if not data.get("outAmount"):
+            raise JupiterError(f"Jupiter returned no sell route for {input_mint[:8]}")
+
+        _logger.info(
+            "Jupiter sell quote: %s (raw=%d) → SOL (out=%s, slippage=%dbps)",
+            input_mint[:8], raw_amount, data.get("outAmount"), slippage_bps,
+        )
+        return data
+
+    except httpx.RequestError as exc:
+        raise JupiterError(f"Jupiter sell quote request failed: {exc}") from exc
 
 
 async def build_swap_tx(
@@ -102,8 +154,7 @@ async def build_swap_tx(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.post(_SWAP_URL, json=payload)
+        resp = await _client.post(_SWAP_URL, json=payload)
 
         if resp.status_code != 200:
             raise JupiterError(
